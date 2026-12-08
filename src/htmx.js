@@ -766,6 +766,8 @@ var htmx = (() => {
                             let value = target?.value;
                             if (values.has(target) && values.get(target) === value) return;
                             values.set(target, value);
+                            // register so morph can resync the saved value when it sets a new one
+                            (this.__htmxState(target).changedMaps ??= new Set()).add(values);
                         }
                     }
                     if (spec.once) {
@@ -2194,12 +2196,18 @@ var htmx = (() => {
             this.__copyAttributes(oldNode, newNode);
             if (oldNode instanceof HTMLTextAreaElement && document.activeElement !== oldNode && oldNode.defaultValue != newNode.defaultValue) {
                 oldNode.value = newNode.value;
+                this.__syncChangedValues(oldNode);
             }
             let skipChildren = this.config.morphSkipChildren && oldNode.matches?.(this.config.morphSkipChildren);
             // isEqualNode does not detect template content diff so always morph templates
             if (!skipChildren && (!oldNode.isEqualNode(newNode) || newNode.tagName === 'TEMPLATE' || newNode.querySelector?.('template'))) {
                 this.__morphChildren(ctx, oldNode, newNode);
             }
+        }
+
+        // Morph set a new value: update what the `changed` trigger modifier compares against
+        __syncChangedValues(elt) {
+            for (let values of elt._htmx_state?.changedMaps ?? []) values.set(elt, elt.value);
         }
 
         __copyAttributes(destination, source) {
@@ -2213,6 +2221,7 @@ var htmx = (() => {
                     destination.setAttribute(attr.name, attr.value);
                     if (attr.name === "value" && destination instanceof HTMLInputElement && destination.type !== "file" && document.activeElement !== destination) {
                             destination.value = attr.value;
+                            this.__syncChangedValues(destination);
                     }
                 }
             }

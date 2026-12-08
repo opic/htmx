@@ -324,6 +324,50 @@ describe('hx-trigger attribute', function() {
         fetchMock.calls.length.should.equal(1)
     })
 
+    it('changed modifier uses value set by morph swap as the new baseline', async function () {
+        mockResponse('GET', '/check', 'ok')
+        mockResponse('GET', '/reset', '<input id="amount" name="amount" value="0" hx-get="/check" hx-trigger="input changed" hx-swap="none">')
+        mockResponse('GET', '/check', 'ok')
+        createProcessedHTML('<div id="box" hx-get="/reset" hx-trigger="reset" hx-swap="innerMorph">' +
+            '<input id="amount" name="amount" value="" hx-get="/check" hx-trigger="input changed" hx-swap="none"></div>')
+        let input = find('#amount')
+        input.value = '3'
+        input.dispatchEvent(new Event('input', {bubbles: true}))
+        await forRequest()
+        fetchMock.calls.length.should.equal(1)
+        // morph resets the value to 0
+        find('#box').dispatchEvent(new Event('reset'))
+        await forRequest()
+        fetchMock.calls.length.should.equal(2)
+        find('#amount').should.equal(input)
+        input.value.should.equal('0')
+        // re-entering 3 is a change from 0, so it fires
+        input.value = '3'
+        input.dispatchEvent(new Event('input', {bubbles: true}))
+        await forRequest()
+        fetchMock.calls.length.should.equal(3)
+    })
+
+    it('changed modifier uses textarea value set by morph swap as the new baseline', async function () {
+        mockResponse('GET', '/check', 'ok')
+        mockResponse('GET', '/reset', '<textarea id="t" hx-get="/check" hx-trigger="input changed" hx-swap="none">0</textarea>')
+        mockResponse('GET', '/check', 'ok')
+        createProcessedHTML('<div id="box" hx-get="/reset" hx-trigger="reset" hx-swap="innerMorph">' +
+            '<textarea id="t" hx-get="/check" hx-trigger="input changed" hx-swap="none"></textarea></div>')
+        let t = find('#t')
+        t.value = '3'
+        t.dispatchEvent(new Event('input', {bubbles: true}))
+        await forRequest()
+        fetchMock.calls.length.should.equal(1)
+        find('#box').dispatchEvent(new Event('reset'))
+        await forRequest()
+        t.value.should.equal('0')
+        t.value = '3'
+        t.dispatchEvent(new Event('input', {bubbles: true}))
+        await forRequest()
+        fetchMock.calls.length.should.equal(3)
+    })
+
     it('load event triggers on element creation', async function () {
         debug(this)
         mockResponse('GET', '/test', 'Loaded!')
