@@ -146,6 +146,7 @@ var htmx = (() => {
         #historyAbort
         #historyInitialized
         #processingTransition
+        #inputSeq = 0
 
         constructor() {
             this.__initHtmxConfig();
@@ -173,6 +174,8 @@ var htmx = (() => {
                 triggerHtmxEvent: this.__trigger.bind(this),
                 executeJavaScript: this.__executeJavaScript.bind(this)
             };
+            // Stamp fields the user edits, so a morph can tell edits made after a request collected its values
+            document.addEventListener("input", evt => this.__htmxState(evt.target).inputSeq = ++this.#inputSeq, true);
             let init = () => this.initialize();
             if (document.readyState === 'loading') {
                 document.addEventListener("DOMContentLoaded", init)
@@ -489,6 +492,7 @@ var htmx = (() => {
             // Build request body
             let body = this.__collectFormData(elt, form, evt.submitter, ctx.request.validate, usesQueryParams)
             if (!body) return  // Validation failed
+            ctx.inputSeq = this.#inputSeq
             let valsResult = this.__getAttributeObject(elt, "hx-vals", obj => {
                 ctx.vals = obj; // make available for json extensions
                 for (let key in obj) body.set(key, obj[key]);
@@ -1286,6 +1290,8 @@ var htmx = (() => {
                     tasks.unshift(mainSwap);
                 }
 
+                for (let task of tasks) task.inputSeq ??= ctx.inputSeq;
+
                 if(!this.__trigger(ctx.sourceElement, "htmx:before:swap", {ctx, tasks})){
                     return
                 }
@@ -1436,10 +1442,10 @@ var htmx = (() => {
                     target.replaceChildren(...fragment.firstElementChild.childNodes);
                     newContent = [target];
                 } else if (swapStyle === 'innerMorph') {
-                    this.__morph(target, fragment, true);
+                    this.__morph(target, fragment, true, task.inputSeq);
                     newContent = [...target.childNodes];
                 } else if (swapStyle === 'outerMorph') {
-                    this.__morph(target, fragment, false);
+                    this.__morph(target, fragment, false, task.inputSeq);
                     newContent.push(target);
                 } else if (swapStyle === 'beforebegin') {
                     if (parentNode) {
@@ -2016,12 +2022,12 @@ var htmx = (() => {
             htmxProp.listeners.push({fromElt: elt, eventName: "htmx:abort", handler});
         }
 
-        __morph(oldNode, fragment, innerHTML) {
+        __morph(oldNode, fragment, innerHTML, inputSeq) {
             let {persistentIds, idMap} = this.__createIdMaps(oldNode, fragment);
             let pantry = document.createElement("div");
             pantry.hidden = true;
             document.body.after( pantry);
-            let ctx = {target: oldNode, idMap, persistentIds, pantry, futureMatches: new WeakSet()};
+            let ctx = {target: oldNode, idMap, persistentIds, pantry, futureMatches: new WeakSet(), inputSeq};
 
             if (innerHTML) {
                 this.__morphChildren(ctx, oldNode, fragment);
@@ -2191,8 +2197,8 @@ var htmx = (() => {
             // Trigger extension hook - if returns false, skip morphing this node
             if (!this.__triggerExtensions(oldNode, "htmx:before:morph:node", {oldNode, newNode})) return;
                 
-            this.__copyAttributes(oldNode, newNode);
-            if (oldNode instanceof HTMLTextAreaElement && document.activeElement !== oldNode && oldNode.defaultValue != newNode.defaultValue) {
+            this.__copyAttributes(oldNode, newNode, ctx);
+            if (oldNode instanceof HTMLTextAreaElement && this.__morphOwnsValue(oldNode, ctx) && oldNode.defaultValue != newNode.defaultValue) {
                 oldNode.value = newNode.value;
             }
             let skipChildren = this.config.morphSkipChildren && oldNode.matches?.(this.config.morphSkipChildren);
@@ -2202,7 +2208,14 @@ var htmx = (() => {
             }
         }
 
-        __copyAttributes(destination, source) {
+        // Morph may write a field's value unless the user is in it, or edited it after the request collected its values
+        __morphOwnsValue(elt, ctx) {
+            if (document.activeElement === elt) return false;
+            let seq = elt._htmx_state?.inputSeq;
+            return ctx?.inputSeq == null || seq == null || seq <= ctx.inputSeq;
+        }
+
+        __copyAttributes(destination, source, ctx) {
             let attributesToIgnore = this.config.morphIgnore || [];
             let needsReinit = false;
             let isHxAttr = name => this.__prefixes('hx-').some(p => name.startsWith(p));
@@ -2211,7 +2224,7 @@ var htmx = (() => {
                     if (isHxAttr(attr.name)) needsReinit = true;
                     if (!this.__triggerExtensions(destination, 'htmx:before:morph:attr', { attrName: attr.name, newValue: attr.value })) continue;
                     destination.setAttribute(attr.name, attr.value);
-                    if (attr.name === "value" && destination instanceof HTMLInputElement && destination.type !== "file" && document.activeElement !== destination) {
+                    if (attr.name === "value" && destination instanceof HTMLInputElement && destination.type !== "file" && this.__morphOwnsValue(destination, ctx)) {
                             destination.value = attr.value;
                     }
                 }

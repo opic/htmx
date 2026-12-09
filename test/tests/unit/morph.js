@@ -430,6 +430,72 @@ describe('Morph Swap Styles Tests', function() {
 
     });
 
+    describe('fields edited while the request is out', function() {
+        // type into a field the way a user does: set the value and fire input
+        function type(elt, value) {
+            elt.value = value;
+            elt.dispatchEvent(new Event('input', {bubbles: true}));
+        }
+
+        it('keeps text typed during the request after the field loses focus, and sends it', async function() {
+            // the answer to the first request (name=ab) echoes "ab"
+            mockResponse('POST', '/validate', '<input id="name" name="name" value="ab"><input id="other" name="other" value="">');
+            const form = createProcessedHTML('<form hx-post="/validate" hx-trigger="input changed delay:20ms from:#name" hx-swap="innerMorph">' +
+                '<input id="name" name="name" value=""><input id="other" name="other" value=""></form>');
+            const name = form.querySelector('#name'), other = form.querySelector('#other');
+            // while the first request is out, the user types more and tabs to the next field
+            form.addEventListener('htmx:before:swap', () => { type(name, 'abcd'); other.focus(); }, {once: true});
+            name.focus();
+            type(name, 'ab');
+            await forRequest(500);
+            assert.equal(name.value, 'abcd', 'typed text should survive the morph');
+            // the debounce for the newly typed text still sends it
+            await forRequest(500);
+            fetchMock.calls.length.should.equal(2);
+            new URLSearchParams(fetchMock.calls[1].request.body).get('name').should.equal('abcd');
+        });
+
+        it('still takes the server value for a field not edited since the request', async function() {
+            mockResponse('POST', '/validate', '<input id="name" name="name" value="AB">');
+            const form = createProcessedHTML('<form hx-post="/validate" hx-trigger="input from:#name" hx-swap="innerMorph"><input id="name" name="name" value=""></form>');
+            const name = form.querySelector('#name');
+            type(name, 'ab');
+            await forRequest();
+            assert.equal(name.value, 'AB', 'server value should win when the user has not changed the field since');
+        });
+
+        it('keeps edits made during the request to a field the request did not send', async function() {
+            mockResponse('GET', '/refresh', '<input id="a" value="server"><input id="b" value="server">');
+            const div = createProcessedHTML('<div><button id="go" hx-get="/refresh" hx-target="#box" hx-swap="innerMorph">go</button>' +
+                '<div id="box"><input id="a" value=""><input id="b" value=""></div></div>');
+            const a = div.querySelector('#a'), b = div.querySelector('#b');
+            type(a, 'before');  // edited before the request: the server answer wins
+            div.addEventListener('htmx:before:swap', () => type(b, 'during'), {once: true});
+            div.querySelector('#go').click();
+            await forRequest();
+            assert.equal(a.value, 'server');
+            assert.equal(b.value, 'during');
+        });
+
+        it('keeps textarea text typed during the request after it loses focus', async function() {
+            mockResponse('POST', '/save', '<textarea id="t" name="t">a</textarea>');
+            const form = createProcessedHTML('<form hx-post="/save" hx-trigger="input from:#t" hx-swap="innerMorph"><textarea id="t" name="t"></textarea></form>');
+            const t = form.querySelector('#t');
+            form.addEventListener('htmx:before:swap', () => { type(t, 'ab'); t.blur(); }, {once: true});
+            type(t, 'a');
+            await forRequest();
+            assert.equal(t.value, 'ab');
+        });
+
+        it('htmx.swap without a request still writes values of unfocused fields', async function() {
+            const div = createProcessedHTML('<div id="target"><input id="i" value=""></div>');
+            const input = div.querySelector('#i');
+            type(input, 'typed');
+            await htmx.swap({target: '#target', text: '<input id="i" value="server">', swap: 'innerMorph', sourceElement: div});
+            assert.equal(input.value, 'server');
+        });
+    });
+
     describe('element reordering with ids', function() {
         it('reorders elements with ids correctly', async function() {
             mockResponse('GET', '/test', '<div id="c">C</div><div id="b">B</div><div id="a">A</div>');
