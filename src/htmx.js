@@ -2198,6 +2198,11 @@ var htmx = (() => {
             if (!this.__triggerExtensions(oldNode, "htmx:before:morph:node", {oldNode, newNode})) return;
                 
             this.__copyAttributes(oldNode, newNode, ctx);
+            // checkbox/radio: the server's checked state wins unless the user toggled it after the request collected its values
+            if (oldNode instanceof HTMLInputElement && (oldNode.type === 'checkbox' || oldNode.type === 'radio') && !this.__editedSinceRequest(oldNode, ctx)) {
+                let checked = newNode.hasAttribute('checked');
+                if (oldNode.checked !== checked) oldNode.checked = checked;
+            }
             if (oldNode instanceof HTMLTextAreaElement && this.__morphOwnsValue(oldNode, ctx) && oldNode.defaultValue != newNode.defaultValue) {
                 oldNode.value = newNode.value;
             }
@@ -2210,9 +2215,12 @@ var htmx = (() => {
 
         // Morph may write a field's value unless the user is in it, or edited it after the request collected its values
         __morphOwnsValue(elt, ctx) {
-            if (document.activeElement === elt) return false;
+            return document.activeElement !== elt && !this.__editedSinceRequest(elt, ctx);
+        }
+
+        __editedSinceRequest(elt, ctx) {
             let seq = elt._htmx_state?.inputSeq;
-            return ctx?.inputSeq == null || seq == null || seq <= ctx.inputSeq;
+            return ctx?.inputSeq != null && seq != null && seq > ctx.inputSeq;
         }
 
         __copyAttributes(destination, source, ctx) {

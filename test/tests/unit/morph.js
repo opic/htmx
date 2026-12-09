@@ -333,15 +333,15 @@ describe('Morph Swap Styles Tests', function() {
             assert.equal(textarea.value, 'new', 'Updates value when content changes');
         });
 
-        it('preserves checkbox state when attribute unchanged', async function() {
+        it('applies the server checked state to a checkbox changed before the request', async function() {
             mockResponse('GET', '/test', '<input id="cb" type="checkbox" checked class="updated">');
             const div = createProcessedHTML('<div id="target"><input id="cb" type="checkbox" checked></div>');
             const checkbox = div.querySelector('#cb');
-            checkbox.checked = false;
+            checkbox.click();
             
             await htmx.ajax('GET', '/test', {target: '#target', swap: 'innerMorph'});
             
-            assert.equal(checkbox.checked, false, 'Preserves user state when checked attribute unchanged');
+            assert.equal(checkbox.checked, true, 'server checked state wins when the attribute is unchanged');
             assert.equal(checkbox.className, 'updated');
         });
 
@@ -493,6 +493,60 @@ describe('Morph Swap Styles Tests', function() {
             type(input, 'typed');
             await htmx.swap({target: '#target', text: '<input id="i" value="server">', swap: 'innerMorph', sourceElement: div});
             assert.equal(input.value, 'server');
+        });
+    });
+
+    describe('checkbox and radio state', function() {
+        it('unchecks a clicked checkbox when the server sends it unchecked (#4030 repro)', async function() {
+            mockResponse('GET', '/region', '<input id="flag" type="checkbox">');
+            const div = createProcessedHTML('<div id="region"><input id="flag" type="checkbox"></div>');
+            const flag = div.querySelector('#flag');
+            flag.click();
+            assert.isTrue(flag.checked);
+            await htmx.ajax('GET', '/region', {target: '#region', swap: 'innerMorph'});
+            assert.equal(div.querySelector('#flag'), flag);
+            assert.isFalse(flag.checked);
+        });
+
+        it('shows a refused save: the clicked box goes back to what the server sends', async function() {
+            mockResponse('POST', '/tag', '<input id="tag" name="tag" type="checkbox" hx-post="/tag" hx-trigger="change" hx-target="#tags" hx-swap="innerMorph">', {status: 200});
+            const div = createProcessedHTML('<div id="tags"><input id="tag" name="tag" type="checkbox" hx-post="/tag" hx-trigger="change" hx-target="#tags" hx-swap="innerMorph"></div>');
+            const tag = div.querySelector('#tag');
+            tag.click();
+            await forRequest();
+            assert.isFalse(tag.checked);
+        });
+
+        it('unchecks when a later response removes the checked attribute', async function() {
+            const div = createProcessedHTML('<div id="region"><input id="flag" type="checkbox"></div>');
+            const flag = div.querySelector('#flag');
+            await htmx.swap({target: '#region', text: '<input id="flag" type="checkbox" checked>', swap: 'innerMorph', sourceElement: div});
+            assert.isTrue(flag.checked);
+            flag.click();
+            flag.click();
+            await htmx.swap({target: '#region', text: '<input id="flag" type="checkbox">', swap: 'innerMorph', sourceElement: div});
+            assert.isFalse(flag.checked);
+        });
+
+        it('keeps a box the user toggled while the request was out', async function() {
+            mockResponse('GET', '/region', '<input id="flag" type="checkbox">');
+            const div = createProcessedHTML('<div><button id="go" hx-get="/region" hx-target="#region" hx-swap="innerMorph">go</button>' +
+                '<div id="region"><input id="flag" type="checkbox"></div></div>');
+            const flag = div.querySelector('#flag');
+            div.addEventListener('htmx:before:swap', () => flag.click(), {once: true});
+            div.querySelector('#go').click();
+            await forRequest();
+            assert.isTrue(flag.checked);
+        });
+
+        it('moves a radio selection to the one the server checks', async function() {
+            mockResponse('GET', '/region', '<input id="r1" type="radio" name="f"><input id="r2" type="radio" name="f" checked>');
+            const div = createProcessedHTML('<div id="region"><input id="r1" type="radio" name="f"><input id="r2" type="radio" name="f" checked></div>');
+            const r1 = div.querySelector('#r1'), r2 = div.querySelector('#r2');
+            r1.click();
+            await htmx.ajax('GET', '/region', {target: '#region', swap: 'innerMorph'});
+            assert.isFalse(r1.checked);
+            assert.isTrue(r2.checked);
         });
     });
 
