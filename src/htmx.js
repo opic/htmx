@@ -770,6 +770,8 @@ var htmx = (() => {
                             let value = target?.value;
                             if (values.has(target) && values.get(target) === value) return;
                             values.set(target, value);
+                            // register so morph can resync the saved value when it sets a new one
+                            (this.__htmxState(target).changedMaps ??= new Set()).add(values);
                         }
                     }
                     if (spec.once) {
@@ -2205,12 +2207,18 @@ var htmx = (() => {
             }
             if (oldNode instanceof HTMLTextAreaElement && this.__morphOwnsValue(oldNode, ctx) && oldNode.defaultValue != newNode.defaultValue) {
                 oldNode.value = newNode.value;
+                this.__syncChangedValues(oldNode);
             }
             let skipChildren = this.config.morphSkipChildren && oldNode.matches?.(this.config.morphSkipChildren);
             // isEqualNode does not detect template content diff so always morph templates
             if (!skipChildren && (!oldNode.isEqualNode(newNode) || newNode.tagName === 'TEMPLATE' || newNode.querySelector?.('template'))) {
                 this.__morphChildren(ctx, oldNode, newNode);
             }
+        }
+
+        // Morph set a new value: update what the `changed` trigger modifier compares against
+        __syncChangedValues(elt) {
+            for (let values of elt._htmx_state?.changedMaps ?? []) values.set(elt, elt.value);
         }
 
         // Morph may write a field's value unless the user is in it, or edited it after the request collected its values
@@ -2234,6 +2242,7 @@ var htmx = (() => {
                     destination.setAttribute(attr.name, attr.value);
                     if (attr.name === "value" && destination instanceof HTMLInputElement && destination.type !== "file" && this.__morphOwnsValue(destination, ctx)) {
                             destination.value = attr.value;
+                            this.__syncChangedValues(destination);
                     }
                 }
             }
