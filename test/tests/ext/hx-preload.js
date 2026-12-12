@@ -131,13 +131,49 @@ describe('hx-preload attribute', function() {
         }
     })
 
-    it('builds URL with form params', async function () {
-        mockResponse('GET', /\/test\?name=test/, 'Response')
-        let form = createProcessedHTML('<form><input name="name" value="test"><button hx-get="/test" hx-preload="mouseenter">Click</button></form>');
+    it('leaves out the fields of the form an element sits in, as the GET click does', async function () {
+        let fetchCount = 0;
+        mockResponse('GET', /\/test/, () => { fetchCount++; return 'Response'; })
+        let form = createProcessedHTML('<form><input name="password" value="secret"><button type="button" hx-get="/test" hx-preload="mouseenter">Click</button></form>');
         let btn = form.querySelector('button')
         btn.dispatchEvent(new Event('mouseenter'))
         await htmx.timeout(20)
-        assert.isTrue(btn._htmx.preload.action.endsWith('/test?name=test'))
+        assert.isTrue(btn._htmx.preload.action.endsWith('/test'))
+        btn.click()
+        await htmx.timeout(20)
+        assert.equal(fetchCount, 1, 'click should reuse the preload')
+    })
+
+    it('sends a GET form its own fields', async function () {
+        mockResponse('GET', /\/test\?q=x/, 'Response')
+        let form = createProcessedHTML('<form hx-get="/test" hx-preload="mouseenter"><input name="q" value="x"></form>');
+        form.dispatchEvent(new Event('mouseenter'))
+        await htmx.timeout(20)
+        assert.isTrue(form._htmx.preload.action.endsWith('/test?q=x'))
+    })
+
+    it('preloads again once the previous preload expired', async function () {
+        let fetchCount = 0;
+        mockResponse('GET', '/test', () => { fetchCount++; return 'Response'; })
+        let btn = createProcessedHTML('<button hx-get="/test" hx-preload="mouseenter timeout:10ms">Click</button>');
+        btn.dispatchEvent(new Event('mouseenter'))
+        await htmx.timeout(30)
+        btn.dispatchEvent(new Event('mouseenter'))
+        await htmx.timeout(20)
+        assert.equal(fetchCount, 2)
+    })
+
+    it('aborting the click aborts the preloaded fetch it reuses', async function () {
+        let preloadSignal;
+        mockResponse('GET', '/test', 'Response')
+        let btn = createProcessedHTML('<button hx-get="/test" hx-preload="mouseenter">Click</button>');
+        btn.dispatchEvent(new Event('mouseenter'))
+        await htmx.timeout(20)
+        preloadSignal = lastFetch().request.signal
+        btn.addEventListener('htmx:before:request', (e) => e.detail.ctx.request.abort(), {once: true})
+        btn.click()
+        await htmx.timeout(20)
+        assert.isTrue(preloadSignal.aborted)
     })
 
     it('reuses preload with relative URL', async function () {

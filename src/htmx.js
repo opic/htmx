@@ -966,6 +966,7 @@ var htmx = (() => {
         }
 
         __maybeBoost(elt) {
+            if (elt._htmx?.initialized) return;
             let hxBoost = this.__attributeValue(elt, "hx-boost");
             if (hxBoost && hxBoost !== "false" && this.__shouldBoost(elt) && this.__trigger(elt, "htmx:before:init", {}, true)) {
                 let htmxProp = this.__htmxProp(elt);
@@ -1621,10 +1622,17 @@ var htmx = (() => {
             sourceElt ||= document.body;
 
             let ctx = this.__createRequestContext(sourceElt, options.event || {});
+            let base = ctx.request;
             Object.assign(ctx, options);
+            if (options.request) {
+                // its headers replace the core ones (a history restore sends no HX-Request); abort and the timeout stay
+                ctx.request = {...base, ...options.request};
+                if (options.request.signal) ctx.request.signal = AbortSignal.any([base.signal, options.request.signal]);
+            }
             if (options.target) {
                 ctx.target = this.__resolveTarget(document.body, options.target);
                 if (!ctx.target) return Promise.reject(new Error('Target not found'));
+                ctx.request.headers["HX-Target"] = this.__buildIdentifier(ctx.target);
             }
             Object.assign(ctx.request, {action: path, method: verb.toUpperCase()});
             if (options.headers) Object.assign(ctx.request.headers, options.headers);
@@ -2201,7 +2209,8 @@ var htmx = (() => {
                 
             this.__copyAttributes(oldNode, newNode, ctx);
             // checkbox/radio: the server's checked state wins unless the user toggled it after the request collected its values
-            if (oldNode instanceof HTMLInputElement && (oldNode.type === 'checkbox' || oldNode.type === 'radio') && !this.__editedSinceRequest(oldNode, ctx)) {
+            // an unnamed one is page state (a CSS :has toggle) the server never sees, so it keeps its state
+            if (oldNode instanceof HTMLInputElement && (oldNode.type === 'checkbox' || oldNode.type === 'radio') && oldNode.name && !this.__editedSinceRequest(oldNode, ctx)) {
                 let checked = newNode.hasAttribute('checked');
                 if (oldNode.checked !== checked) oldNode.checked = checked;
             }
