@@ -691,14 +691,15 @@ var htmx = (() => {
 
         __determineSyncStrategy(elt) {
             let hxSync = this.__attributeValue(elt, "hx-sync");
-            if (!hxSync) return "queue first";
+            // boosted navigation acts like the browser's: the newest click wins
+            if (!hxSync) return this.__isBoosted(elt) ? "replace" : "queue first";
             let strategy = hxSync.split(":").pop().trim();
             return /^(drop|abort|replace|queue)/.test(strategy) ? strategy : "queue first";
         }
 
         __getRequestQueue(elt) {
             let hxSync = this.__attributeValue(elt, "hx-sync");
-            let syncElt = elt
+            let syncElt = !hxSync && this.__isBoosted(elt) ? document.body : elt
             if (hxSync) {
                 let selector = hxSync.includes(":")
                     ? hxSync.slice(0, hxSync.lastIndexOf(":")).trim()
