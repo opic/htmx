@@ -32,11 +32,12 @@
             let {method} = api.determineMethodAndAction(elt, evt);
             if (method !== 'GET') return;
 
-            if (elt._htmx?.preload) return;
+            if (elt._htmx?.preload && Date.now() < elt._htmx.preload.expiresAt) return;
 
             let ctx = api.createRequestContext(elt, evt);
-            let form = elt.form || elt.closest("form");
-            let body = api.collectFormData(elt, form, evt.submitter);
+            // GET: like the core, only a form element itself sends fields, never the form a link sits in
+            let form = elt.matches('form') ? elt : null;
+            let body = api.collectFormData(elt, form, evt.submitter, false, true);
             let valsResult = api.getAttributeObject(elt, 'hx-vals', obj => {
                 for (let key in obj) body.set(key, obj[key]);
             });
@@ -52,6 +53,7 @@
             let url = new URL(action, location.href);
             elt._htmx.preload = {
                 prefetch: fetch(action, ctx.request),
+                abort: ctx.request.abort,
                 action: url.origin === location.origin ? url.pathname + url.search : url.href,
                 expiresAt: Date.now() + timeout
             };
@@ -83,7 +85,9 @@
             if (elt._htmx?.preload &&
                 elt._htmx.preload.action === ctx.request.action &&
                 Date.now() < elt._htmx.preload.expiresAt) {
-                let prefetch = elt._htmx.preload.prefetch;
+                let {prefetch, abort} = elt._htmx.preload;
+                // the click's abort (hx-sync, timeout, htmx:abort) must stop the fetch it reuses
+                ctx.request.signal?.addEventListener('abort', () => abort(ctx.request.signal.reason), {once: true});
                 ctx.fetch = () => prefetch;
                 delete elt._htmx.preload;
             } else {

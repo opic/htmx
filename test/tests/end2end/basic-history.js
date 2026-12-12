@@ -558,6 +558,23 @@ describe('HX-Request-Type header in history restore', function() {
         // HX-Request is intentionally omitted so servers return full pages
         assert.isUndefined(lastFetch().request.headers['HX-Request']);
     });
+
+    it('history restore keeps the request abort, so the timeout can stop it', async function() {
+        mockResponse('GET', '/restore-abort', '<div>restored</div>', { headers: { 'HX-Reswap': 'none' } });
+        htmx.__restoreHistory({htmx: true}, '/restore-abort');
+        await forRequest();
+        let req = lastFetch().request;
+        assert.isFunction(req.abort);
+        req.abort('timeout');
+        assert.isTrue(req.signal.aborted);
+    });
+
+    it('htmx.ajax with a target sends that target in HX-Target', async function() {
+        mockResponse('GET', '/ajax-target', 'x');
+        createProcessedHTML('<div id="ajax-dest"></div>');
+        await htmx.ajax('GET', '/ajax-target', {target: '#ajax-dest'});
+        assert.equal(lastFetch().request.headers['HX-Target'], 'div#ajax-dest');
+    });
 });
 
 describe('history restore edge cases', function() {
